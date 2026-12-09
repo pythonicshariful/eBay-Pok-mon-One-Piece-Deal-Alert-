@@ -20,6 +20,12 @@ For each watch phrase (for example `OP-04 booster box english sealed`):
    listing link: panel feed + sound + browser notification, and a
    Discord message if you paste a webhook in the panel.
 
+Panel filters: **Condition** (Any / New / Used) and **Seller location**
+(Default / US only / Worldwide) apply to both the live search and the
+sold-price comparison. Alerts can go to Discord (webhook) and/or
+Telegram (bot token + chat ID from @BotFather) — both optional, both
+stored only in your browser.
+
 You can also set a hard ceiling per watch, e.g.
 `Pokemon 151 booster bundle sealed | max 60` — anything at or under
 $60 total alerts regardless of the sold median.

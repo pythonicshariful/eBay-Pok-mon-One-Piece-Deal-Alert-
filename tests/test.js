@@ -134,5 +134,10 @@ eq('generic total with shipping', gen[0].total, 428.15);
 eq('generic free shipping total', gen[1].total, 59.99);
 eq('generic title', gen[0].title, 'One Piece OP-04 Booster Box English Sealed');
 
+
+eq('condition filter in url', api.buildSearchUrl('x', {condition:'1000'}).includes('LH_ItemCondition=1000'), true);
+eq('location filter in url', api.buildSearchUrl('x', {location:'1'}).includes('LH_PrefLoc=1'), true);
+eq('no filters by default', api.buildSearchUrl('x', {}).includes('LH_PrefLoc'), false);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

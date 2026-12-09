@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Pokémon & One Piece Deal Alert
 // @namespace    pythonicshariful.ebay-deal-alert
-// @version      1.2.0
+// @version      1.3.0
 // @description  Monitors eBay for undervalued Pokémon / One Piece cards and sealed boxes. Compares each new listing (price + shipping) against recent SOLD prices and alerts with the listing link. Monitor only — it never buys, bids, or watches.
 // @author       Shariful Islam
 // @match        https://www.ebay.com/*
@@ -12,6 +12,9 @@
 // @grant        GM_xmlhttpRequest
 // @connect      discord.com
 // @connect      discordapp.com
+// @connect      api.telegram.org
+// @updateURL    https://raw.githubusercontent.com/pythonicshariful/eBay-Pok-mon-One-Piece-Deal-Alert-/main/ebay-deal-alert.user.js
+// @downloadURL  https://raw.githubusercontent.com/pythonicshariful/eBay-Pok-mon-One-Piece-Deal-Alert-/main/ebay-deal-alert.user.js
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -125,6 +128,8 @@
       p.set('LH_BIN', '1');
       p.set('_sop', '10'); // newly listed
     }
+    if (o.condition) p.set('LH_ItemCondition', String(o.condition)); // 1000 New, 3000 Used
+    if (o.location) p.set('LH_PrefLoc', String(o.location));         // 1 US only, 2 Worldwide
     p.set('rt', 'nc');
     return 'https://www.ebay.com/sch/i.html?' + p.toString();
   }
@@ -235,6 +240,10 @@
     intervalSec: 60,        // gap between watch checks (randomised +-30%)
     includeAuctions: false, // also check auctions ending soonest
     discordWebhook: '',
+    condition: '',        // '' any, '1000' New, '3000' Used
+    location: '',         // '' default, '1' US only, '2' Worldwide
+    telegramToken: '',
+    telegramChatId: '',
     watches: [
       { keyword: 'Pokemon TCG sealed booster box english', maxPrice: 0 },
       { keyword: 'Pokemon 151 booster bundle sealed', maxPrice: 0 },
@@ -323,14 +332,15 @@
   }
 
   async function soldMedian(keyword) {
-    const c = soldCache[keyword];
+    const cacheKey = keyword + '|' + cfg.condition + '|' + cfg.location;
+    const c = soldCache[cacheKey];
     if (c && Date.now() - c.ts < 30 * 60 * 1000) return c;
-    const doc = await fetchDoc(buildSearchUrl(keyword, { sold: true }));
+    const doc = await fetchDoc(buildSearchUrl(keyword, { sold: true, condition: cfg.condition, location: cfg.location }));
     const totals = parseListings(doc)
       .filter((l) => l.total !== null && !isBlockedTitle(l.title))
       .map((l) => l.total);
     const entry = { median: trimmedMedian(totals), samples: totals.length, ts: Date.now() };
-    soldCache[keyword] = entry;
+    soldCache[cacheKey] = entry;
     return entry;
   }
 
@@ -361,6 +371,21 @@
         onclick: () => window.open(listing.url, '_blank'),
       });
     } catch (e) { /* notification optional */ }
+    if (cfg.telegramToken && cfg.telegramChatId) {
+      try {
+        GM_xmlhttpRequest({
+          method: 'POST',
+          url: 'https://api.telegram.org/bot' + cfg.telegramToken + '/sendMessage',
+          headers: { 'Content-Type': 'application/json' },
+          data: JSON.stringify({
+            chat_id: cfg.telegramChatId,
+            text: 'DEAL $' + listing.total.toFixed(2) + ' total (' + verdict.reason +
+              (reference ? ', sold median $' + reference.toFixed(2) : '') + ')\n' +
+              listing.title + '\n' + listing.url,
+          }),
+        });
+      } catch (e) { log('Telegram send failed: ' + e.message, null, 'warn'); }
+    }
     if (cfg.discordWebhook) {
       try {
         GM_xmlhttpRequest({
@@ -380,8 +405,8 @@
   /* ---------------- main loop ---------------- */
   async function checkWatch(watch) {
     const ref = await soldMedian(watch.keyword);
-    const modes = [{ auction: false }];
-    if (cfg.includeAuctions) modes.push({ auction: true });
+    const modes = [{ auction: false, condition: cfg.condition, location: cfg.location }];
+    if (cfg.includeAuctions) modes.push({ auction: true, condition: cfg.condition, location: cfg.location });
     let checked = 0;
     for (const mode of modes) {
       const doc = await fetchDoc(buildSearchUrl(watch.keyword, mode));
@@ -489,7 +514,7 @@
     '#ebay-deal-panel .edp-stat span{font-size:10px;letter-spacing:.6px;color:#94A3B8;text-transform:uppercase}',
     '#ebay-deal-panel .edp-stat.deals b{color:#22C55E}',
     '#ebay-deal-panel label{display:block;font-size:12px;color:#CBD5E1;margin-top:8px}',
-    '#ebay-deal-panel textarea,#ebay-deal-panel input[type=number],#ebay-deal-panel input[type=password]{',
+    '#ebay-deal-panel textarea,#ebay-deal-panel input[type=number],#ebay-deal-panel input[type=password],#ebay-deal-panel input[type=text],#ebay-deal-panel select{',
     'width:100%;margin-top:4px;background:#1B2336;color:#F8FAFC;border:1px solid #475569;',
     'border-radius:8px;padding:8px;font:inherit}',
     '#ebay-deal-panel textarea{font-family:"Fira Code",ui-monospace,monospace;font-size:12px;resize:vertical}',
@@ -587,8 +612,16 @@
       '<label>Alert if % below sold median<input id="edp-disc" type="number" min="5" max="80"></label>' +
       '<label>Ignore totals under $<input id="edp-min" type="number" min="0"></label>' +
       '<label>Check every (sec)<input id="edp-int" type="number" min="30"></label></div>' +
+      '<div class="edp-row">' +
+      '<label>Condition<select id="edp-cond"><option value="">Any condition</option>' +
+      '<option value="1000">New</option><option value="3000">Used</option></select></label>' +
+      '<label>Seller location<select id="edp-loc"><option value="">Default</option>' +
+      '<option value="1">US only</option><option value="2">Worldwide</option></select></label></div>' +
       '<label class="edp-check"><input id="edp-auc" type="checkbox"> Also check auctions ending soonest</label>' +
       '<label>Discord webhook (optional)<input id="edp-hook" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></label>' +
+      '<div class="edp-row">' +
+      '<label>Telegram bot token (optional)<input id="edp-tgtoken" type="password" placeholder="123456:ABC…" autocomplete="off"></label>' +
+      '<label>Telegram chat ID<input id="edp-tgchat" type="text" placeholder="123456789" autocomplete="off"></label></div>' +
       '<div class="edp-row" style="margin-top:12px">' +
       '<button id="edp-start" class="edp-start"></button>' +
       '<button id="edp-test" class="edp-ghost" title="Send a test alert to check sound, notification and Discord">Test alert</button>' +
@@ -606,6 +639,10 @@
     $('#edp-int').value = cfg.intervalSec;
     $('#edp-auc').checked = !!cfg.includeAuctions;
     $('#edp-hook').value = cfg.discordWebhook || '';
+    $('#edp-cond').value = cfg.condition || '';
+    $('#edp-loc').value = cfg.location || '';
+    $('#edp-tgtoken').value = cfg.telegramToken || '';
+    $('#edp-tgchat').value = cfg.telegramChatId || '';
     renderButtons();
 
     $('#edp-hide').onclick = () => {
@@ -618,6 +655,8 @@
     };
     $('#edp-test').onclick = () => {
       cfg.discordWebhook = $('#edp-hook').value.trim();
+      cfg.telegramToken = $('#edp-tgtoken').value.trim();
+      cfg.telegramChatId = $('#edp-tgchat').value.trim();
       alertDeal(
         { title: 'TEST ALERT — if you can see/hear this, alerts work', total: 0.01, url: 'https://www.ebay.com/' },
         null, { reason: 'test' }, null);
@@ -634,6 +673,10 @@
       cfg.intervalSec = Math.max(30, parseFloat($('#edp-int').value) || 60);
       cfg.includeAuctions = $('#edp-auc').checked;
       cfg.discordWebhook = $('#edp-hook').value.trim();
+      cfg.condition = $('#edp-cond').value;
+      cfg.location = $('#edp-loc').value;
+      cfg.telegramToken = $('#edp-tgtoken').value.trim();
+      cfg.telegramChatId = $('#edp-tgchat').value.trim();
       cfg.running = !cfg.running;
       saveCfg(); renderButtons();
       if (cfg.running) { log('Monitoring started — ' + cfg.watches.length + ' watch(es). Keep this tab open.'); tick(); }
