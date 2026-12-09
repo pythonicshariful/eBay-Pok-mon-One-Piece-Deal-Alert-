@@ -34,6 +34,11 @@ $60 total alerts regardless of the sold median.
 4. Edit the watch phrases (one per line), set your % and minimum
    price, press **Start monitoring**. Keep that tab open.
 
+The panel shows a **MONITORING** status pill, counters (checks done /
+listings seen / deals found) and the last check time, so you can see
+at a glance that it is actually running. **Test alert** fires a sample
+alert to verify sound, notification and Discord before you rely on it.
+
 The first scan of each watch only records what already exists — no
 alert flood. After that, only new listings (and real price drops of
 5%+) can alert. Press **Reset seen** to re-baseline.

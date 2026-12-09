@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>eBay sim</title>
+<style>body{font-family:Arial;background:#f7f7f7;margin:40px}h1{color:#333}</style></head>
+<body>
+<h1>Simulated eBay page (fixture data, not live eBay)</h1>
+<p>The userscript panel should appear bottom-right, baseline, then alert on a cheap new listing.</p>
+<script>
+// GM stubs
+const _store = { cfg: { running:false, discountPct:20, minTotal:15, intervalSec:30,
+  includeAuctions:false, discordWebhook:'',
+  watches:[{keyword:'OP-04 booster box english sealed', maxPrice:0}] } };
+window.GM_getValue = (k,d)=> (k in _store ? _store[k] : d);
+window.GM_setValue = (k,v)=> { _store[k]=v; };
+window.GM_notification = (o)=> { window.__notified = o.title + ' | ' + o.text; };
+window.GM_xmlhttpRequest = ()=>{};
+// accelerate the poll timer for the sim only
+const _st = window.setTimeout; window.__realSetTimeout = _st;
+window.setTimeout = (fn, ms, ...a)=> _st(fn, Math.min(ms||0, 120), ...a);
+
+function card(id, title, price, ship, extra){
+  return `<li class="s-card">
+    <a class="s-card__link" href="https://www.ebay.com/itm/${id}?hash=x"><img class="s-card__image" src=""></a>
+    <div class="s-card__title">${title}</div>
+    <div class="s-card__subtitle">Brand New</div>
+    <div class="s-card__attribute-row"><span class="s-card__price">$${price}</span></div>
+    <div class="s-card__attribute-row">${ship===0?'Free delivery':'+$'+ship+' delivery'}</div>
+    <div class="s-card__attribute-row">${extra||'Buy It Now'}</div></li>`;
+}
+function page(cards){ return `<html><body><ul class="srp-results">${cards.join('')}</ul></body></html>`; }
+
+// sold history: 12 sales around $420 total -> median ~420
+const soldCards = Array.from({length:12},(_,i)=>
+  card(900000000000+i, 'One Piece OP-04 booster box english sealed', (400+i*4).toFixed(2), '8.15', 'SOLD DEC 8, 2026 Buy It Now'));
+// first live scan: normal-priced listings (baseline, no alert)
+const scan1 = [ card(356111111111,'One Piece OP-04 booster box english sealed','415.00','8.15'),
+                card(356222222222,'One Piece OP-04 booster box english sealed','430.00','0') ];
+// second scan: a NEW listing at $250 total = ~40% below sold median -> DEAL
+const scan2 = scan1.concat([ card(356333333333,'One Piece OP-04 booster box english sealed','241.85','8.15') ]);
+
+let binCalls = 0;
+window.fetch = async (url)=>{
+  const u = String(url);
+  let html;
+  if (u.includes('LH_Sold')) html = page(soldCards);
+  else { binCalls++; html = page(binCalls === 1 ? scan1 : scan2); }
+  return { ok:true, status:200, text: async ()=> html };
+};
+</script>
+<script src="../ebay-deal-alert.user.js"></script>
+<script>
+// drive it: click Start, then report state into the DOM for the harness
+__realSetTimeout(()=>{
+  document.querySelector('#edp-start').click();
+  __realSetTimeout(()=>{
+    const panel = document.querySelector('#ebay-deal-panel');
+    const out = document.createElement('div');
+    out.id = 'sim-result';
+    out.textContent = JSON.stringify({
+      pill: document.querySelector('#edp-pill').textContent.trim(),
+      status: document.querySelector('#edp-status').textContent,
+      stats: document.querySelector('#edp-stats').textContent.replace(/\s+/g,' ').trim(),
+      log: document.querySelector('#edp-log').textContent.replace(/\s+/g,' ').trim(),
+      notified: window.__notified || null,
+      panelVisible: !!panel && panel.offsetWidth > 0,
+    });
+    document.body.appendChild(out);
+  }, 3000);
+}, 200);
+</script>
+</body></html>

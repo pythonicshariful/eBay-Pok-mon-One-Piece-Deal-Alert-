@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Pokémon & One Piece Deal Alert
 // @namespace    pythonicshariful.ebay-deal-alert
-// @version      1.0.0
+// @version      1.1.0
 // @description  Monitors eBay for undervalued Pokémon / One Piece cards and sealed boxes. Compares each new listing (price + shipping) against recent SOLD prices and alerts with the listing link. Monitor only — it never buys, bids, or watches.
 // @author       Shariful Islam
 // @match        https://www.ebay.com/*
@@ -253,8 +253,9 @@
   }
 
   function alertDeal(listing, watch, verdict, reference) {
+    stats.deals++; renderStats();
     const line = '$' + listing.total.toFixed(2) + ' total — ' + listing.title;
-    log('🔥 DEAL ' + line + ' (' + verdict.reason +
+    log('DEAL ' + line + ' (' + verdict.reason +
         (reference ? ', sold median $' + reference.toFixed(2) : '') + ')', listing.url);
     beep();
     try {
@@ -314,6 +315,7 @@
       }
     }
     saveSeen();
+    stats.checks++; stats.listings += checked;
     lastCheckAt = Date.now();
     renderStatus('Checked "' + watch.keyword + '" — ' + checked + ' listings, sold median ' +
       (ref.median ? '$' + ref.median.toFixed(2) : 'n/a (' + ref.samples + ' sold samples)'));
@@ -328,10 +330,10 @@
     try {
       await checkWatch(watch);
     } catch (e) {
-      log('⚠️ Check failed for "' + watch.keyword + '": ' + e.message);
+      log('Check failed for "' + watch.keyword + '": ' + e.message);
       if (e.blocked) {
         paused = true;
-        log('⏸️ Paused — solve the eBay check in this tab, then press Resume. Nothing was bought or bid on.');
+        log('Paused — solve the eBay check in this tab, then press Resume. Nothing was bought or bid on.');
         renderStatus('PAUSED: eBay verification check. Solve it, then Resume.');
         renderButtons();
         return; // watchdog: no silent retry loop against a block
@@ -348,62 +350,155 @@
     timer = setTimeout(tick, wait);
   }
 
-  /* ---------------- panel UI ---------------- */
-  let logEl, statusEl, startBtn;
-  function log(msg, url) {
+  /* ---------------- panel UI ----------------
+     Design system (ui-ux-pro-max, "deal monitoring dashboard alert
+     panel", variance 4 / motion 3 / density 8): Real-Time /
+     Operations pattern, dark tech + status green.
+     bg #0F172A, card #1B2336, muted #272F42, fg #F8FAFC,
+     muted-fg #94A3B8, border #475569, accent #22C55E,
+     destructive #EF4444. Fira Sans / Fira Code stack (system
+     fallback, no webfont load into eBay). SVG icons, no emoji.
+     Status pill + counters + last-check make "is it working?"
+     answerable at a glance. */
+  const stats = { checks: 0, listings: 0, deals: 0 };
+  let logEl, statusEl, startBtn, pillEl, statsEl;
+
+  const CSS = [
+    '#ebay-deal-panel{position:fixed;right:12px;bottom:12px;width:372px;max-width:calc(100vw - 24px);',
+    'max-height:86vh;overflow:auto;background:rgba(15,23,42,.97);color:#F8FAFC;',
+    'border:1px solid #475569;border-radius:16px;box-shadow:0 16px 40px rgba(0,0,0,.5);',
+    'font:13px/1.5 "Fira Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;',
+    'padding:14px;z-index:2147483647;backdrop-filter:blur(12px)}',
+    '#ebay-deal-panel *{box-sizing:border-box}',
+    '#ebay-deal-panel .edp-head{display:flex;align-items:center;gap:8px}',
+    '#ebay-deal-panel .edp-title{font-size:15px;font-weight:700;letter-spacing:.2px;flex:1}',
+    '#ebay-deal-panel .edp-sub{color:#94A3B8;font-size:12px;margin:2px 0 10px}',
+    '#ebay-deal-panel .edp-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;',
+    'border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.6px;border:1px solid #475569;color:#94A3B8}',
+    '#ebay-deal-panel .edp-pill .dot{width:8px;height:8px;border-radius:50%;background:#94A3B8}',
+    '#ebay-deal-panel .edp-pill.on{color:#22C55E;border-color:#22C55E}',
+    '#ebay-deal-panel .edp-pill.on .dot{background:#22C55E;box-shadow:0 0 8px #22C55E}',
+    '#ebay-deal-panel .edp-pill.paused{color:#EF4444;border-color:#EF4444}',
+    '#ebay-deal-panel .edp-pill.paused .dot{background:#EF4444}',
+    '@media (prefers-reduced-motion:no-preference){#ebay-deal-panel .edp-pill.on .dot{animation:edp-pulse 1.6s infinite}}',
+    '@keyframes edp-pulse{50%{opacity:.35}}',
+    '#ebay-deal-panel .edp-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}',
+    '#ebay-deal-panel .edp-stat{background:#1B2336;border:1px solid #334155;border-radius:10px;padding:8px;text-align:center}',
+    '#ebay-deal-panel .edp-stat b{display:block;font-size:17px;font-family:"Fira Code",ui-monospace,monospace;color:#F8FAFC}',
+    '#ebay-deal-panel .edp-stat span{font-size:10px;letter-spacing:.6px;color:#94A3B8;text-transform:uppercase}',
+    '#ebay-deal-panel .edp-stat.deals b{color:#22C55E}',
+    '#ebay-deal-panel label{display:block;font-size:12px;color:#CBD5E1;margin-top:8px}',
+    '#ebay-deal-panel textarea,#ebay-deal-panel input[type=number],#ebay-deal-panel input[type=password]{',
+    'width:100%;margin-top:4px;background:#1B2336;color:#F8FAFC;border:1px solid #475569;',
+    'border-radius:8px;padding:8px;font:inherit}',
+    '#ebay-deal-panel textarea{font-family:"Fira Code",ui-monospace,monospace;font-size:12px;resize:vertical}',
+    '#ebay-deal-panel textarea:focus,#ebay-deal-panel input:focus{outline:2px solid #22C55E;outline-offset:1px;border-color:#22C55E}',
+    '#ebay-deal-panel .edp-row{display:flex;gap:8px}#ebay-deal-panel .edp-row label{flex:1}',
+    '#ebay-deal-panel .edp-check{display:flex;align-items:center;gap:8px;cursor:pointer}',
+    '#ebay-deal-panel .edp-check input{width:16px;height:16px;accent-color:#22C55E}',
+    '#ebay-deal-panel button{cursor:pointer;font:inherit;border-radius:9px;transition:filter .18s,background .18s}',
+    '#ebay-deal-panel button:hover{filter:brightness(1.12)}',
+    '#ebay-deal-panel button:focus-visible{outline:2px solid #fff;outline-offset:2px}',
+    '#ebay-deal-panel .edp-start{flex:1;padding:11px;background:#22C55E;color:#0F172A;border:0;font-weight:700;font-size:14px}',
+    '#ebay-deal-panel .edp-start.stop{background:#EF4444;color:#fff}',
+    '#ebay-deal-panel .edp-ghost{padding:11px 12px;background:#1B2336;color:#CBD5E1;border:1px solid #475569}',
+    '#ebay-deal-panel .edp-iconbtn{background:none;border:0;color:#94A3B8;padding:6px;line-height:0}',
+    '#ebay-deal-panel #edp-status{color:#94A3B8;font-size:12px;margin-top:10px;',
+    'font-family:"Fira Code",ui-monospace,monospace;word-break:break-word}',
+    '#ebay-deal-panel #edp-log{margin-top:8px;display:flex;flex-direction:column;gap:6px}',
+    '#ebay-deal-panel .edp-entry{background:#1B2336;border:1px solid #334155;border-left:3px solid #475569;',
+    'border-radius:8px;padding:7px 9px;font-size:12px;word-break:break-word}',
+    '#ebay-deal-panel .edp-entry.deal{border-left-color:#22C55E;background:#14291C}',
+    '#ebay-deal-panel .edp-entry.warn{border-left-color:#EF4444}',
+    '#ebay-deal-panel .edp-entry time{color:#94A3B8;font-family:"Fira Code",ui-monospace,monospace;font-size:11px;margin-right:6px}',
+    '#ebay-deal-panel .edp-entry a{color:#4ADE80;text-decoration:none;font-weight:600}',
+    '#ebay-deal-panel .edp-entry a:hover{text-decoration:underline}',
+  ].join('');
+
+  function log(msg, url, kind) {
     if (!logEl) return;
     const div = document.createElement('div');
-    div.style.cssText = 'padding:4px 0;border-bottom:1px solid #eee;word-break:break-word';
-    const time = new Date().toLocaleTimeString();
+    div.className = 'edp-entry' + (kind ? ' ' + kind : (url ? ' deal' : ''));
+    const time = document.createElement('time');
+    time.textContent = new Date().toLocaleTimeString();
+    div.appendChild(time);
     if (url) {
       const a = document.createElement('a');
       a.href = url; a.target = '_blank'; a.rel = 'noopener';
-      a.textContent = msg; a.style.color = '#0654ba';
-      div.append(time + ' ', a);
+      a.textContent = msg;
+      div.appendChild(a);
     } else {
-      div.textContent = time + ' ' + msg;
+      div.appendChild(document.createTextNode(msg));
     }
     logEl.prepend(div);
     while (logEl.children.length > 60) logEl.lastChild.remove();
   }
+  function renderStats() {
+    if (statsEl) {
+      statsEl.innerHTML =
+        '<div class="edp-stat"><b>' + stats.checks + '</b><span>checks done</span></div>' +
+        '<div class="edp-stat"><b>' + stats.listings + '</b><span>listings seen</span></div>' +
+        '<div class="edp-stat deals"><b>' + stats.deals + '</b><span>deals found</span></div>';
+    }
+    if (pillEl) {
+      const state = paused ? 'paused' : (cfg.running ? 'on' : '');
+      pillEl.className = 'edp-pill' + (state ? ' ' + state : '');
+      pillEl.innerHTML = '<span class="dot"></span>' +
+        (paused ? 'PAUSED' : (cfg.running ? 'MONITORING' : 'IDLE'));
+    }
+  }
   function renderStatus(msg) {
     if (statusEl) statusEl.textContent = msg +
-      (lastCheckAt ? ' | last check ' + new Date(lastCheckAt).toLocaleTimeString() : '');
+      (lastCheckAt ? ' · last check ' + new Date(lastCheckAt).toLocaleTimeString() : '');
+    renderStats();
   }
   function renderButtons() {
-    if (startBtn) startBtn.textContent = paused ? '▶ Resume' : (cfg.running ? '⏸ Stop' : '▶ Start monitoring');
+    if (startBtn) {
+      startBtn.textContent = paused ? 'Resume monitoring' : (cfg.running ? 'Stop monitoring' : 'Start monitoring');
+      startBtn.className = 'edp-start' + (cfg.running && !paused ? ' stop' : '');
+    }
+    renderStats();
   }
 
   function buildPanel() {
     if (document.getElementById('ebay-deal-panel')) return;
+    const style = document.createElement('style');
+    style.textContent = CSS;
+    document.head.appendChild(style);
     const panel = document.createElement('div');
     panel.id = 'ebay-deal-panel';
-    panel.style.cssText = 'position:fixed;right:12px;bottom:12px;width:360px;max-height:82vh;overflow:auto;' +
-      'background:#fff;color:#111;border:1px solid #ccc;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);' +
-      'font:13px/1.45 Arial,sans-serif;padding:12px;z-index:2147483647';
+    panel.setAttribute('role', 'complementary');
+    panel.setAttribute('aria-label', 'eBay Deal Alert panel');
     panel.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:center">' +
-      '<b>🎴 eBay Deal Alert</b><button id="edp-hide" style="border:0;background:none;cursor:pointer">—</button></div>' +
+      '<div class="edp-head">' +
+      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2" aria-hidden="true">' +
+      '<path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8z"/></svg>' +
+      '<span class="edp-title">eBay Deal Alert</span>' +
+      '<span class="edp-pill" id="edp-pill"><span class="dot"></span>IDLE</span>' +
+      '<button class="edp-iconbtn" id="edp-hide" aria-label="Collapse panel">' +
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button></div>' +
       '<div id="edp-body">' +
-      '<div style="color:#555;margin:4px 0 8px">Pokémon / One Piece — alerts when a new listing is well below recent sold prices. Monitor only, never buys.</div>' +
-      '<label>Watch phrases (one per line, specific = better)<br>' +
-      '<textarea id="edp-watches" rows="4" style="width:100%;box-sizing:border-box"></textarea></label>' +
-      '<div style="display:flex;gap:8px;margin-top:6px">' +
-      '<label style="flex:1">Alert if % below sold median<br><input id="edp-disc" type="number" min="5" max="80" style="width:100%"></label>' +
-      '<label style="flex:1">Ignore totals under $<br><input id="edp-min" type="number" min="0" style="width:100%"></label>' +
-      '<label style="flex:1">Check every (sec)<br><input id="edp-int" type="number" min="30" style="width:100%"></label></div>' +
-      '<label style="display:block;margin-top:6px"><input id="edp-auc" type="checkbox"> Also check auctions ending soonest</label>' +
-      '<label style="display:block;margin-top:6px">Discord webhook (optional)<br>' +
-      '<input id="edp-hook" type="password" placeholder="https://discord.com/api/webhooks/…" style="width:100%;box-sizing:border-box"></label>' +
-      '<div style="display:flex;gap:8px;margin-top:10px">' +
-      '<button id="edp-start" style="flex:1;padding:8px;background:#0654ba;color:#fff;border:0;border-radius:8px;cursor:pointer;font-weight:bold"></button>' +
-      '<button id="edp-reset" style="padding:8px;border:1px solid #ccc;background:#fff;border-radius:8px;cursor:pointer" title="Forget seen listings and baselines">Reset seen</button></div>' +
-      '<div id="edp-status" style="color:#555;margin-top:8px">Idle.</div>' +
-      '<div id="edp-log" style="margin-top:6px"></div></div>';
+      '<div class="edp-sub">Pokémon / One Piece — alerts when a new listing is well below recent sold prices. Monitor only, never buys.</div>' +
+      '<div class="edp-stats" id="edp-stats"></div>' +
+      '<label>Watch phrases — one per line, specific = better' +
+      '<textarea id="edp-watches" rows="4" spellcheck="false"></textarea></label>' +
+      '<div class="edp-row">' +
+      '<label>Alert if % below sold median<input id="edp-disc" type="number" min="5" max="80"></label>' +
+      '<label>Ignore totals under $<input id="edp-min" type="number" min="0"></label>' +
+      '<label>Check every (sec)<input id="edp-int" type="number" min="30"></label></div>' +
+      '<label class="edp-check"><input id="edp-auc" type="checkbox"> Also check auctions ending soonest</label>' +
+      '<label>Discord webhook (optional)<input id="edp-hook" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></label>' +
+      '<div class="edp-row" style="margin-top:12px">' +
+      '<button id="edp-start" class="edp-start"></button>' +
+      '<button id="edp-test" class="edp-ghost" title="Send a test alert to check sound, notification and Discord">Test alert</button>' +
+      '<button id="edp-reset" class="edp-ghost" title="Forget seen listings and baselines">Reset</button></div>' +
+      '<div id="edp-status">Idle — press Start monitoring.</div>' +
+      '<div id="edp-log" aria-live="polite"></div></div>';
     document.body.appendChild(panel);
 
     const $ = (id) => panel.querySelector(id);
     logEl = $('#edp-log'); statusEl = $('#edp-status'); startBtn = $('#edp-start');
+    pillEl = $('#edp-pill'); statsEl = $('#edp-stats');
     $('#edp-watches').value = cfg.watches.map((w) => w.keyword + (w.maxPrice ? ' | max ' + w.maxPrice : '')).join('\n');
     $('#edp-disc').value = cfg.discountPct;
     $('#edp-min').value = cfg.minTotal;
@@ -419,6 +514,13 @@
     $('#edp-reset').onclick = () => {
       seen = {}; baselined = {}; saveSeen();
       log('Seen list cleared. Next scan of each watch is a fresh baseline.');
+    };
+    $('#edp-test').onclick = () => {
+      cfg.discordWebhook = $('#edp-hook').value.trim();
+      alertDeal(
+        { title: 'TEST ALERT — if you can see/hear this, alerts work', total: 0.01, url: 'https://www.ebay.com/' },
+        null, { reason: 'test' }, null);
+      stats.deals--; renderStats(); // a test is not a found deal
     };
     startBtn.onclick = () => {
       if (paused) { paused = false; cfg.running = true; saveCfg(); renderButtons(); tick(); return; }
