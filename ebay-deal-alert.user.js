@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Pokémon & One Piece Deal Alert
 // @namespace    pythonicshariful.ebay-deal-alert
-// @version      1.1.0
+// @version      1.2.0
 // @description  Monitors eBay for undervalued Pokémon / One Piece cards and sealed boxes. Compares each new listing (price + shipping) against recent SOLD prices and alerts with the listing link. Monitor only — it never buys, bids, or watches.
 // @author       Shariful Islam
 // @match        https://www.ebay.com/*
@@ -170,6 +170,59 @@
         image: img ? (img.getAttribute('src') || '') : '',
       });
     });
+    return out.length ? out : parseListingsGeneric(doc);
+  }
+
+  // Generic fallback (live lesson 2026-12-09: class-based selectors
+  // returned 0 listings on the real page while listings were clearly
+  // rendered). Uses only live-observed facts: /itm/<id> links and
+  // card text rows (price, +$x delivery / Free delivery, bids,
+  // Buy It Now). Climbs from each item link to the smallest ancestor
+  // that looks like one listing card.
+  function parseListingsGeneric(doc) {
+    const out = [];
+    const seenIds = new Set();
+    doc.querySelectorAll('a[href*="/itm/"]').forEach((link) => {
+      const id = extractItemId(link.getAttribute('href') || link.href);
+      if (!id || seenIds.has(id)) return;
+      let node = link;
+      let cardText = '';
+      for (let depth = 0; depth < 7 && node; depth++) {
+        node = node.parentElement;
+        if (!node) break;
+        const t = node.textContent.replace(/\s+/g, ' ').trim();
+        if (t.length > 700) break; // climbed past one card
+        if (/\$\s*[\d,]+/.test(t) && /(delivery|shipping|Buy It Now|bids?\b)/i.test(t)) {
+          cardText = t;
+          break;
+        }
+      }
+      if (!cardText) return;
+      // price = first $ amount that is not the shipping amount
+      const noShip = cardText.replace(/\+\s*\$\s*[\d,]+(?:\.\d{1,2})?\s*(delivery|shipping)/gi, ' ');
+      const price = parseMoney(noShip);
+      if (price === null) return;
+      let title = (link.textContent || '').replace(/\s+/g, ' ')
+        .replace(/Image 1 of \d+/i, '').trim();
+      if (title.length < 8) {
+        const img = link.querySelector('img') || (node && node.querySelector('img'));
+        title = img ? (img.getAttribute('alt') || '').replace(/Image 1 of \d+/i, '').trim() : '';
+      }
+      if (title.length < 8 || /^shop on ebay$/i.test(title)) return;
+      if (/\bSponsored\b/.test(cardText.slice(0, 40))) return;
+      const shipping = parseShipping(cardText);
+      const bidsM = cardText.match(/(\d+)\s+bids?\b/i);
+      seenIds.add(id);
+      out.push({
+        id, title, price, shipping,
+        total: shipping === null ? null : +(price + shipping).toFixed(2),
+        buyItNow: /Buy It Now/i.test(cardText),
+        bids: bidsM ? parseInt(bidsM[1], 10) : null,
+        sold: /\bSOLD\b/.test(cardText.slice(0, 80)),
+        url: 'https://www.ebay.com/itm/' + id,
+        image: '',
+      });
+    });
     return out;
   }
   // ==PURE END==
@@ -224,7 +277,49 @@
       err.blocked = true;
       throw err;
     }
-    return new DOMParser().parseFromString(html, 'text/html');
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.__meta = {
+      status: res.status,
+      kb: Math.round(html.length / 1024),
+      itmLinks: doc.querySelectorAll('a[href*="/itm/"]').length,
+      title: doc.title || '',
+    };
+    if (doc.__meta.itmLinks === 0) {
+      // Fetched HTML had no listings at all (JS shell / different
+      // markup). Fall back to loading the search in a hidden
+      // same-origin iframe and reading the rendered DOM.
+      const framed = await fetchViaIframe(url).catch(() => null);
+      if (framed) return framed;
+    }
+    return doc;
+  }
+
+  function fetchViaIframe(url) {
+    return new Promise((resolve, reject) => {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px';
+      const done = (fn, val) => { clearTimeout(killer); frame.remove(); fn(val); };
+      const killer = setTimeout(() => done(reject, new Error('iframe timeout')), 20000);
+      frame.onload = () => {
+        setTimeout(() => {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc || !doc.body) return done(reject, new Error('iframe blocked'));
+            const clone = new DOMParser().parseFromString(
+              '<html><head><title>' + (doc.title || '') + '</title></head><body>' +
+              doc.body.innerHTML + '</body></html>', 'text/html');
+            clone.__meta = {
+              status: 'iframe', kb: Math.round(doc.body.innerHTML.length / 1024),
+              itmLinks: clone.querySelectorAll('a[href*="/itm/"]').length,
+              title: doc.title || '',
+            };
+            done(resolve, clone);
+          } catch (e) { done(reject, e); }
+        }, 2500); // let the search page render its cards
+      };
+      frame.src = url;
+      document.body.appendChild(frame);
+    });
   }
 
   async function soldMedian(keyword) {
@@ -291,6 +386,12 @@
     for (const mode of modes) {
       const doc = await fetchDoc(buildSearchUrl(watch.keyword, mode));
       const listings = parseListings(doc);
+      if (!listings.length && doc.__meta) {
+        log('No listings parsed for "' + watch.keyword + '" — fetch ' +
+          doc.__meta.status + ', ' + doc.__meta.kb + ' KB, ' +
+          doc.__meta.itmLinks + ' item links, page title "' +
+          doc.__meta.title.slice(0, 60) + '".', null, 'warn');
+      }
       checked += listings.length;
       const firstScan = !baselined[watch.keyword];
       for (const l of listings) {

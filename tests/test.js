@@ -10,7 +10,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'ebay-deal-alert.user.js'
 const pure = src.split('// ==PURE START==')[1].split('\n').slice(1).join('\n').split('// ==PURE END==')[0];
 const api = new Function(pure + `
   return { extractItemId, parseMoney, parseShipping, median, trimmedMedian,
-           isBlockedTitle, dealCheck, buildSearchUrl, parseListings };`)();
+           isBlockedTitle, dealCheck, buildSearchUrl, parseListings, parseListingsGeneric };`)();
 
 let pass = 0, fail = 0;
 function eq(name, got, want) {
@@ -117,6 +117,22 @@ const sold = api.parseListings(parseHTML(soldHtml).document);
 eq('sold parsed', sold.length, 1);
 eq('sold flag', sold[0].sold, true);
 eq('sold total includes shipping', sold[0].total, 385.5);
+
+
+// generic fallback: unknown class names, only /itm/ links + text rows
+const genericHtml = `<div class="whatever"><div class="xyz-card">
+  <a href="https://www.ebay.com/itm/356777777777?hash=z"><img alt="One Piece OP-04 Booster Box English Sealed Image 1 of 3"></a>
+  <div><a href="https://www.ebay.com/itm/356777777777">One Piece OP-04 Booster Box English Sealed</a></div>
+  <div>Brand New</div><div>$420.00</div><div>+$8.15 delivery</div><div>Buy It Now</div>
+</div><div class="xyz-card">
+  <a href="https://www.ebay.com/itm/356888888888">Pokemon 151 Booster Bundle Sealed</a>
+  <div>$59.99</div><div>Free delivery</div><div>Buy It Now or Best Offer</div>
+</div></div>`;
+const gen = api.parseListings(parseHTML(genericHtml).document);
+eq('generic fallback count', gen.length, 2);
+eq('generic total with shipping', gen[0].total, 428.15);
+eq('generic free shipping total', gen[1].total, 59.99);
+eq('generic title', gen[0].title, 'One Piece OP-04 Booster Box English Sealed');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
