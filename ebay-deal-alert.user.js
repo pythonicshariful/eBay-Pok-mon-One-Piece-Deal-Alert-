@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Pokémon & One Piece Deal Alert
 // @namespace    pythonicshariful.ebay-deal-alert
-// @version      1.3.0
+// @version      1.3.1
 // @description  Monitors eBay for undervalued Pokémon / One Piece cards and sealed boxes. Compares each new listing (price + shipping) against recent SOLD prices and alerts with the listing link. Monitor only — it never buys, bids, or watches.
 // @author       Shariful Islam
 // @match        https://www.ebay.com/*
@@ -245,10 +245,10 @@
     telegramToken: '',
     telegramChatId: '',
     watches: [
-      { keyword: 'Pokemon TCG sealed booster box english', maxPrice: 0 },
-      { keyword: 'Pokemon 151 booster bundle sealed', maxPrice: 0 },
-      { keyword: 'One Piece Card Game booster box english', maxPrice: 0 },
       { keyword: 'OP-04 booster box english sealed', maxPrice: 0 },
+      { keyword: 'OP-09 booster box english sealed', maxPrice: 0 },
+      { keyword: 'Pokemon 151 booster bundle sealed', maxPrice: 0 },
+      { keyword: 'Pokemon Prismatic Evolutions ETB sealed', maxPrice: 0 },
     ],
   };
 
@@ -408,6 +408,7 @@
     const modes = [{ auction: false, condition: cfg.condition, location: cfg.location }];
     if (cfg.includeAuctions) modes.push({ auction: true, condition: cfg.condition, location: cfg.location });
     let checked = 0;
+    let alertsThisCheck = 0;
     for (const mode of modes) {
       const doc = await fetchDoc(buildSearchUrl(watch.keyword, mode));
       const listings = parseListings(doc);
@@ -430,7 +431,10 @@
         if (firstScan) continue;                     // baseline only, no flood
         if (!isNew && !priceDropped) continue;
         const verdict = dealCheck(l.total, ref.median, cfg.discountPct, watch.maxPrice);
-        if (verdict.deal) alertDeal(l, watch, verdict, ref.median);
+        if (verdict.deal) {
+          if (alertsThisCheck < 5) { alertDeal(l, watch, verdict, ref.median); alertsThisCheck++; }
+          else log('Deal held back (alert cap 5/check): $' + l.total.toFixed(2) + ' — ' + l.title, l.url);
+        }
       }
       if (firstScan) {
         baselined[watch.keyword] = true;
