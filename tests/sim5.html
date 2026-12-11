@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><title>sim5</title></head><body>
+<script>
+const _store={cfg:{running:false,discountPct:20,minTotal:15,intervalSec:30,includeAuctions:false,
+ discordWebhook:'',condition:'',location:'',telegramToken:'',telegramChatId:'',
+ watches:[{keyword:'OP-04 booster box english sealed',maxPrice:0}]}};
+window.GM_getValue=(k,d)=>(k in _store?_store[k]:d);
+window.GM_setValue=(k,v)=>{_store[k]=v;};
+window.GM_notification=(o)=>{window.__notified=(window.__notified||[]);window.__notified.push(o.title);};
+window.__xhr=[];
+window.GM_xmlhttpRequest=(o)=>{
+ if(o.url.includes('ebay.com')){ // GM fetch fallback
+  let html; if(o.url.includes('LH_Sold')) html=page(window.__sold);
+  else html=page(window.__live); o.onload({status:200,responseText:html}); }
+ else {window.__xhr.push(o.url);}};
+const _st=window.setTimeout; window.__realSetTimeout=_st;
+window.setTimeout=(fn,ms,...a)=>_st(fn,Math.min(ms||0,100),...a);
+function card(id,title,price,ship,extra){return `<li class="s-card">
+<a class="s-card__link" href="https://www.ebay.com/itm/${id}"></a>
+<div class="s-card__title">${title}</div>
+<div class="s-card__attribute-row"><span class="s-card__price">$${price}</span></div>
+<div class="s-card__attribute-row">${ship===0?'Free delivery':'+$'+ship+' delivery'}</div>
+<div class="s-card__attribute-row">${extra||'Buy It Now'}</div></li>`;}
+function page(c){return `<html><body><ul class="srp-results">${c.join('')}</ul></body></html>`;}
+window.__sold=Array.from({length:12},(_,i)=>card(900000000000+i,'OP-04 booster box english sealed',(400+i*4).toFixed(2),'8.15','SOLD Buy It Now'));
+window.__live=[card(356111111111,'OP-04 booster box english sealed','415.00','8.15')];
+window.fetch=async()=>{throw new Error('Failed to fetch');}; // eBay blocks page fetch
+</script>
+<script src="../ebay-deal-alert.user.js"></script>
+<script>
+__realSetTimeout(()=>{
+ document.querySelector('#edp-start').click();
+ __realSetTimeout(()=>{
+  window.__live=window.__live.concat([card(356333333333,'OP-04 booster box english sealed','241.85','8.15')]);
+  __realSetTimeout(()=>{
+   const out=document.createElement('div');out.id='sim-result';
+   out.textContent=JSON.stringify({
+    pill:document.querySelector('#edp-pill').textContent.trim(),
+    deal:/DEAL/.test(document.querySelector('#edp-log').textContent),
+    notified:(window.__notified||[]).length,
+    stats:document.querySelector('#edp-stats').textContent.replace(/\s+/g,' ').trim(),
+    log:document.querySelector('#edp-log').textContent.replace(/\s+/g,' ').trim().slice(0,400)});
+   document.body.appendChild(out);},2500);
+ },2500);
+},200);
+</script></body></html>

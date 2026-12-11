@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Pokémon & One Piece Deal Alert
 // @namespace    pythonicshariful.ebay-deal-alert
-// @version      1.3.1
+// @version      1.4.0
 // @description  Monitors eBay for undervalued Pokémon / One Piece cards and sealed boxes. Compares each new listing (price + shipping) against recent SOLD prices and alerts with the listing link. Monitor only — it never buys, bids, or watches.
 // @author       Shariful Islam
 // @match        https://www.ebay.com/*
@@ -13,6 +13,8 @@
 // @connect      discord.com
 // @connect      discordapp.com
 // @connect      api.telegram.org
+// @connect      ebay.com
+// @connect      www.ebay.com
 // @updateURL    https://raw.githubusercontent.com/pythonicshariful/eBay-Pok-mon-One-Piece-Deal-Alert-/main/ebay-deal-alert.user.js
 // @downloadURL  https://raw.githubusercontent.com/pythonicshariful/eBay-Pok-mon-One-Piece-Deal-Alert-/main/ebay-deal-alert.user.js
 // @run-at       document-idle
@@ -264,6 +266,7 @@
   let timer = null;
   let watchIdx = 0;
   let paused = false;                          // CAPTCHA / block pause
+  let failStreak = 0;                          // consecutive failed checks
   let lastCheckAt = null;                      // only set on a real finished check
 
   function saveCfg() { store.set('cfg', cfg); }
@@ -277,10 +280,48 @@
   }
 
   /* ---------------- fetching ---------------- */
+  // Privileged Tampermonkey request: eBay/Akamai often blocks plain
+  // page fetch() with 403 / Failed to fetch after sustained monitoring,
+  // while the same URL still loads fine as navigation. GM_xhr uses a
+  // different request stack and usually gets through.
+  function gmFetch(url) {
+    return new Promise((resolve, reject) => {
+      try {
+        GM_xmlhttpRequest({
+          method: 'GET', url,
+          headers: { 'Accept': 'text/html,application/xhtml+xml' },
+          onload: (r) => (r.status >= 200 && r.status < 400)
+            ? resolve(r.responseText)
+            : reject(new Error('HTTP ' + r.status)),
+          onerror: (e) => reject(new Error('Failed to fetch')),
+          ontimeout: () => reject(new Error('Request timed out')),
+          timeout: 30000,
+        });
+      } catch (e) { reject(e); }
+    });
+  }
+
   async function fetchDoc(url) {
-    const res = await fetch(url, { credentials: 'include' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const html = await res.text();
+    let html = null;
+    let lastErr = null;
+    let via = 'fetch';
+    try {
+      const res = await fetch(url, { credentials: 'include' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      html = await res.text();
+      via = 'fetch ' + res.status;
+    } catch (e) { lastErr = e; }
+    if (html === null) {
+      try { html = await gmFetch(url); lastErr = null; via = 'GM_xhr'; }
+      catch (e) { lastErr = e; }
+    }
+    if (html === null) {
+      // Last resort: load the search as real navigation in a hidden
+      // iframe and read the rendered DOM.
+      const framed = await fetchViaIframe(url).catch(() => null);
+      if (framed) return framed;
+      throw lastErr || new Error('Failed to fetch');
+    }
     if (/captcha|verify yourself|are you a robot|pardon our interruption/i.test(html.slice(0, 200000))) {
       const err = new Error('eBay showed a verification / bot check');
       err.blocked = true;
@@ -288,7 +329,7 @@
     }
     const doc = new DOMParser().parseFromString(html, 'text/html');
     doc.__meta = {
-      status: res.status,
+      status: via,
       kb: Math.round(html.length / 1024),
       itmLinks: doc.querySelectorAll('a[href*="/itm/"]').length,
       title: doc.title || '',
@@ -459,8 +500,11 @@
     watchIdx++;
     try {
       await checkWatch(watch);
+      failStreak = 0;
     } catch (e) {
-      log('Check failed for "' + watch.keyword + '": ' + e.message);
+      failStreak++;
+      log('Check failed for "' + watch.keyword + '": ' + e.message +
+        (failStreak >= 3 ? ' — eBay is rate-limiting this browser. Slowing down, will retry in 10 min.' : ''));
       if (e.blocked) {
         paused = true;
         log('Paused — solve the eBay check in this tab, then press Resume. Nothing was bought or bid on.');
@@ -475,8 +519,9 @@
 
   function schedule() {
     clearTimeout(timer);
+    const cool = failStreak >= 3 ? 10 * 60 * 1000 : 0; // 10-min cool-off after 3 straight failures
     const base = Math.max(30, cfg.intervalSec) * 1000;
-    const wait = base * (0.7 + Math.random() * 0.6); // jitter, not metronome polling
+    const wait = cool || base * (0.7 + Math.random() * 0.6); // jitter, not metronome polling
     timer = setTimeout(tick, wait);
   }
 
@@ -524,6 +569,7 @@
     '#ebay-deal-panel textarea{font-family:"Fira Code",ui-monospace,monospace;font-size:12px;resize:vertical}',
     '#ebay-deal-panel textarea:focus,#ebay-deal-panel input:focus{outline:2px solid #22C55E;outline-offset:1px;border-color:#22C55E}',
     '#ebay-deal-panel .edp-row{display:flex;gap:8px}#ebay-deal-panel .edp-row label{flex:1}',
+    '#ebay-deal-panel .edp-hint{font-size:11px;line-height:1.5;color:#94A3B8;margin:-4px 0 8px}',
     '#ebay-deal-panel .edp-check{display:flex;align-items:center;gap:8px;cursor:pointer}',
     '#ebay-deal-panel .edp-check input{width:16px;height:16px;accent-color:#22C55E}',
     '#ebay-deal-panel button{cursor:pointer;font:inherit;border-radius:9px;transition:filter .18s,background .18s}',
@@ -623,9 +669,11 @@
       '<option value="1">US only</option><option value="2">Worldwide</option></select></label></div>' +
       '<label class="edp-check"><input id="edp-auc" type="checkbox"> Also check auctions ending soonest</label>' +
       '<label>Discord webhook (optional)<input id="edp-hook" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></label>' +
+      '<div class="edp-hint">Discord: Server Settings → Integrations → Webhooks → New Webhook → Copy URL, paste here, Start, then Test alert.</div>' +
       '<div class="edp-row">' +
       '<label>Telegram bot token (optional)<input id="edp-tgtoken" type="password" placeholder="123456:ABC…" autocomplete="off"></label>' +
       '<label>Telegram chat ID<input id="edp-tgchat" type="text" placeholder="123456789" autocomplete="off"></label></div>' +
+      '<div class="edp-hint">Telegram: @BotFather → /newbot → paste token; @userinfobot → your chat ID; message your bot once, then Test alert.</div>' +
       '<div class="edp-row" style="margin-top:12px">' +
       '<button id="edp-start" class="edp-start"></button>' +
       '<button id="edp-test" class="edp-ghost" title="Send a test alert to check sound, notification and Discord">Test alert</button>' +

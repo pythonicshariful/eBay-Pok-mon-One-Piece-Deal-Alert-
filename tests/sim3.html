@@ -1,0 +1,55 @@
+<!doctype html><html><head><meta charset="utf-8"><title>sim3</title></head><body>
+<h1>sim3 edge cases</h1>
+<script>
+const _store={cfg:{running:false,discountPct:20,minTotal:15,intervalSec:30,includeAuctions:true,
+ discordWebhook:'',condition:'',location:'',telegramToken:'',telegramChatId:'',
+ watches:[{keyword:'OP-04 booster box english sealed',maxPrice:0}]}};
+window.GM_getValue=(k,d)=>(k in _store?_store[k]:d);
+window.GM_setValue=(k,v)=>{_store[k]=v;};
+window.GM_notification=(o)=>{window.__notified=(window.__notified||[]);window.__notified.push(o.title);};
+window.GM_xmlhttpRequest=()=>{};
+const _st=window.setTimeout; window.__realSetTimeout=_st;
+window.setTimeout=(fn,ms,...a)=>_st(fn,Math.min(ms||0,100),...a);
+function card(id,title,price,ship,extra){return `<li class="s-card">
+<a class="s-card__link" href="https://www.ebay.com/itm/${id}"><img class="s-card__image" src=""></a>
+<div class="s-card__title">${title}</div><div class="s-card__subtitle">Brand New</div>
+<div class="s-card__attribute-row"><span class="s-card__price">${price}</span></div>
+<div class="s-card__attribute-row">${ship}</div>
+<div class="s-card__attribute-row">${extra||'Buy It Now'}</div></li>`;}
+function page(c){return `<html><body><ul class="srp-results">${c.join('')}</ul></body></html>`;}
+const sold=Array.from({length:12},(_,i)=>card(900000000000+i,'OP-04 booster box english sealed','$'+(400+i*4)+'.00','+$8.15 delivery','SOLD Buy It Now'));
+const base=[card(356111111111,'OP-04 booster box english sealed','$415.00','+$8.15 delivery')];
+// scan2: 8 cheap deals (cap 5) + traps that must NOT alert
+const traps=[
+ card(356900000001,'OP-04 booster box english sealed PROXY','$50.00','Free delivery'),
+ card(356900000002,'OP-04 booster box english sealed empty box','$50.00','Free delivery'),
+ card(356900000003,'OP-04 booster box english sealed','$50.00','Shipping not specified'),
+ card(356900000004,'OP-04 booster box english sealed','$10.00 to $50.00','Free delivery')];
+const deals=Array.from({length:8},(_,i)=>card(356800000000+i,'OP-04 booster box english sealed','$200.00','Free delivery'));
+let bin=0, auc=0; window.__urls=[];
+window.fetch=async(url)=>{const u=String(url);window.__urls.push(u);let html;
+ if(u.includes('LH_Sold'))html=page(sold);
+ else if(u.includes('LH_Auction')){auc++;html=page(base);}
+ else{bin++;
+   if(bin===3) return {ok:false,status:503,text:async()=>'Service Unavailable'};
+   html=page(bin===1?base:base.concat(deals,traps));}
+ return{ok:true,status:200,text:async()=>html};};
+</script>
+<script src="../ebay-deal-alert.user.js"></script>
+<script>
+__realSetTimeout(()=>{
+ document.querySelector('#edp-start').click();
+ __realSetTimeout(()=>{
+  const log=document.querySelector('#edp-log').textContent.replace(/\s+/g,' ');
+  const out=document.createElement('div');out.id='sim-result';
+  out.textContent=JSON.stringify({
+   auctionChecked:window.__urls.some(u=>u.includes('LH_Auction=1')),
+   notifications:(window.__notified||[]).length,
+   heldBack:(log.match(/held back/g)||[]).length,
+   trapAlerted:/PROXY|empty box/.test(log.split('DEAL').slice(1).join(' ')),
+   stats:document.querySelector('#edp-stats').textContent.replace(/\s+/g,' ').trim(),
+   log:log.trim().slice(0,600)});
+  document.body.appendChild(out);
+ },3500);
+},200);
+</script></body></html>

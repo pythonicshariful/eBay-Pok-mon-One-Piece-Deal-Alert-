@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><title>sim4</title></head><body>
+<script>
+const _store={cfg:{running:false,discountPct:20,minTotal:15,intervalSec:30,includeAuctions:false,
+ discordWebhook:'',condition:'',location:'',telegramToken:'',telegramChatId:'',
+ watches:[{keyword:'OP-04 booster box english sealed',maxPrice:0}]}};
+window.GM_getValue=(k,d)=>(k in _store?_store[k]:d);
+window.GM_setValue=(k,v)=>{_store[k]=v;};
+window.GM_notification=()=>{}; window.GM_xmlhttpRequest=()=>{};
+const _st=window.setTimeout; window.__realSetTimeout=_st;
+window.setTimeout=(fn,ms,...a)=>_st(fn,Math.min(ms||0,100),...a);
+window.fetch=async()=>({ok:true,status:200,text:async()=>'<html><body>Pardon our interruption... verify yourself captcha</body></html>'});
+</script>
+<script src="../ebay-deal-alert.user.js"></script>
+<script>
+__realSetTimeout(()=>{document.querySelector('#edp-start').click();
+ __realSetTimeout(()=>{
+  const out=document.createElement('div');out.id='sim-result';
+  out.textContent=JSON.stringify({
+   pill:document.querySelector('#edp-pill').textContent.trim(),
+   startBtn:document.querySelector('#edp-start').textContent.trim(),
+   log:document.querySelector('#edp-log').textContent.replace(/\s+/g,' ').trim().slice(0,300)});
+  document.body.appendChild(out);},1500);},200);
+</script></body></html>
